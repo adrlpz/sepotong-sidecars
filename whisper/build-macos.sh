@@ -20,20 +20,24 @@ cmake -S "$work/whisper.cpp" -B "$work/build" -DCMAKE_BUILD_TYPE=Release \
   -DBUILD_SHARED_LIBS=OFF -DGGML_NATIVE=OFF -DGGML_METAL=ON -DGGML_METAL_EMBED_LIBRARY=ON \
   -DWHISPER_BUILD_TESTS=OFF -DWHISPER_BUILD_SERVER=OFF -DWHISPER_SDL2=OFF \
   -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET="$MACOS_MIN"
-cmake --build "$work/build" --config Release -j "$(sysctl -n hw.ncpu)" --target whisper-cli
+# whisper-cli plus the Silero VAD segmenter the engine runs before transcribing
+tools=(whisper-cli whisper-vad-speech-segments)
+cmake --build "$work/build" --config Release -j "$(sysctl -n hw.ncpu)" --target "${tools[@]}"
 
 dest="$out/whisper-metal"
 rm -rf "$dest"
 mkdir -p "$dest"
-cp "$work/build/bin/whisper-cli" "$dest/"
-codesign --force --sign - "$dest/whisper-cli"
-deps="$(otool -L "$dest/whisper-cli" | awk 'NF > 1 {print $1}')"
-echo "$deps"
-if echo "$deps" | grep -vE '^(/System/Library/|/usr/lib/)'; then
-  echo "unexpected dylib dependency" >&2
-  exit 1
-fi
-"$dest/whisper-cli" --help >/dev/null
+for t in "${tools[@]}"; do
+  cp "$work/build/bin/$t" "$dest/"
+  codesign --force --sign - "$dest/$t"
+  deps="$(otool -L "$dest/$t" | awk 'NF > 1 {print $1}')"
+  echo "$deps"
+  if echo "$deps" | grep -vE '^(/System/Library/|/usr/lib/)'; then
+    echo "unexpected dylib dependency in $t" >&2
+    exit 1
+  fi
+  "$dest/$t" --help >/dev/null
+done
 
 cp "$work/whisper.cpp/LICENSE" "$out/whisper.cpp-LICENSE.txt"
 echo "whisper.cpp $WHISPER_CPP_TAG (git $(git -C "$work/whisper.cpp" rev-parse HEAD)), macOS arm64 Metal (embedded), min $MACOS_MIN, built $(date -u +%Y-%m-%dT%H:%M:%SZ)" >"$out/BUILD.txt"

@@ -127,7 +127,8 @@ jobs:
           . ./versions.env
           # artifacts drop the executable bit
           chmod +x dist/ffmpeg-macos-arm64/bin/ffmpeg dist/ffmpeg-macos-arm64/bin/ffprobe \
-            dist/whisper-macos-arm64/whisper-metal/whisper-cli
+            dist/whisper-macos-arm64/whisper-metal/whisper-cli \
+            dist/whisper-macos-arm64/whisper-metal/whisper-vad-speech-segments
           mkdir -p release
           out="$PWD/release"
           (cd dist/ffmpeg-win64 && zip -qr "$out/ffmpeg-$FFMPEG_VERSION-win64.zip" bin licenses BUILD.txt)

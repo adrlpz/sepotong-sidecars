@@ -35,12 +35,17 @@ cmake --build $build --config Release -j
 if ($LASTEXITCODE) { throw 'cmake build failed' }
 $bin = Join-Path $build 'bin\Release'
 
-# UTF-8 manifest into whisper-cli.exe (replaces the default asInvoker-only manifest).
+# The two tools the engine runs: whisper-cli and the Silero VAD segmenter.
+$tools = @('whisper-cli.exe', 'whisper-vad-speech-segments.exe')
+
+# UTF-8 manifest into both tools (replaces the default asInvoker-only manifest).
 $mt = Get-ChildItem 'C:\Program Files (x86)\Windows Kits\10\bin\*\x64\mt.exe' |
   Sort-Object FullName -Descending | Select-Object -First 1
 if (-not $mt) { throw 'mt.exe not found' }
-& $mt.FullName -nologo -manifest (Join-Path $here 'utf8.manifest') "-outputresource:$(Join-Path $bin 'whisper-cli.exe');#1"
-if ($LASTEXITCODE) { throw 'mt.exe failed' }
+foreach ($t in $tools) {
+  & $mt.FullName -nologo -manifest (Join-Path $here 'utf8.manifest') "-outputresource:$(Join-Path $bin $t);#1"
+  if ($LASTEXITCODE) { throw "mt.exe failed for $t" }
+}
 
 # MSVC runtime DLLs (redistributable, app-local).
 $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
@@ -55,7 +60,7 @@ foreach ($d in @($cpu, $vk)) {
   if (Test-Path $d) { Remove-Item -Recurse -Force $d }
   New-Item -ItemType Directory -Force -Path $d | Out-Null
 }
-$files = @('whisper-cli.exe', 'whisper.dll') + (Get-ChildItem $bin -Filter 'ggml*.dll' | ForEach-Object Name)
+$files = $tools + @('whisper.dll') + (Get-ChildItem $bin -Filter 'ggml*.dll' | ForEach-Object Name)
 foreach ($f in $files) {
   $p = Join-Path $bin $f
   if (-not (Test-Path $p)) { throw "missing $f" }
@@ -92,8 +97,10 @@ $commit = git -C $src rev-parse HEAD
 "whisper.cpp $tag (git $commit), Windows x64 MSVC, GGML_BACKEND_DL + CPU variants + Vulkan, no OpenMP, UTF-8 manifest, app-local MSVC runtime, built $((Get-Date).ToUniversalTime().ToString('o'))" |
   Set-Content -Encoding utf8 (Join-Path $Out 'BUILD.txt')
 
-& (Join-Path $cpu 'whisper-cli.exe') --help | Out-Null
-if ($LASTEXITCODE) { throw 'whisper-cli (cpu) does not start' }
-& (Join-Path $vk 'whisper-cli.exe') --help | Out-Null
-if ($LASTEXITCODE) { throw 'whisper-cli (vulkan) does not start' }
+foreach ($pkg in @($cpu, $vk)) {
+  foreach ($t in $tools) {
+    & (Join-Path $pkg $t) --help | Out-Null
+    if ($LASTEXITCODE) { throw "$t in $pkg does not start" }
+  }
+}
 Get-ChildItem -Recurse $Out | Select-Object FullName, Length | Format-Table -AutoSize
