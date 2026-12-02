@@ -1,0 +1,21 @@
+{
+  "schema": "sepotong.ffmpeg-policy.v1",
+  "note": "License gate for the bundled FFmpeg (docs/research/legal.md section 1). Read by `sepotong-engine doctor --strict`.",
+  "forbidden_configure_flags": ["--enable-gpl", "--enable-nonfree", "--enable-version3"],
+  "forbidden_encoders": ["libx264", "libx264rgb", "libx265", "libxvid", "libfdk_aac"],
+  "required_encoders": ["aac", "pcm_s16le"],
+  "required_h264_encoder_any": ["h264_nvenc", "h264_amf", "h264_qsv", "h264_mf", "h264_videotoolbox", "libopenh264"],
+  "required_filters": [
+    "aformat", "alimiter", "aresample", "asetpts", "atrim", "blackdetect", "concat", "crop",
+    "ebur128", "format", "fps", "freezedetect", "gblur", "loudnorm", "overlay", "pad",
+    "scale", "setpts", "setsar", "split", "trim", "volume"
+  ],
+  "later_filters": ["ass", "subtitles"],
+  "gpl_only_filters": [
+    "blackframe", "boxblur", "colormatrix", "cover_rect", "cropdetect", "delogo", "eq",
+    "find_rect", "fspp", "histeq", "hqdn3d", "interlace", "kerndeint", "mcdeint", "mpdecimate",
+    "mptestsrc", "nnedi", "owdenoise", "perspective", "phase", "pp7", "pullup", "repeatfields",
+    "sab", "signature", "smartblur", "spp", "stereo3d", "super2xsai", "tinterlace", "uspp",
+    "vaguedenoiser"
+  ]
+}

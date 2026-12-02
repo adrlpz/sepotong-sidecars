@@ -1,0 +1,135 @@
+name: build
+
+# Public sidecar builds for Sepotong (this folder is published as its own public repo).
+# FFmpeg LGPL 2.1+ from one recipe for Windows x64 and macOS arm64, whisper.cpp from
+# source, a license gate on each target OS, and on a tag a GitHub Release with the
+# binaries, the exact FFmpeg source, THIRD_PARTY_NOTICES and SHA256SUMS.
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  gate-tests:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m unittest discover -s ffmpeg -p "test_*.py"
+      - run: for f in ffmpeg/build.sh whisper/build-macos.sh; do bash -n "$f"; done
+
+  ffmpeg-win64:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Cross toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends mingw-w64 nasm make pkg-config
+      - name: Build
+        run: bash ffmpeg/build.sh win64 dist/ffmpeg-win64
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ffmpeg-win64
+          path: dist/ffmpeg-win64
+          if-no-files-found: error
+
+  gate-win64:
+    needs: ffmpeg-win64
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: ffmpeg-win64
+          path: dist/ffmpeg-win64
+      - name: License gate on Windows (also proves the DLLs load)
+        run: python ffmpeg/gate.py dist/ffmpeg-win64/bin
+
+  ffmpeg-macos-arm64:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        run: bash ffmpeg/build.sh macos-arm64 dist/ffmpeg-macos-arm64
+      - name: License gate on macOS
+        run: python3 ffmpeg/gate.py dist/ffmpeg-macos-arm64/bin
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ffmpeg-macos-arm64
+          path: dist/ffmpeg-macos-arm64
+          if-no-files-found: error
+
+  whisper-win64:
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v4
+      - uses: humbletim/install-vulkan-sdk@v1.2
+        with:
+          version: 1.4.341.1
+          cache: true
+      - name: Build
+        shell: pwsh
+        run: ./whisper/build-windows.ps1 -Out dist/whisper-win64
+      - uses: actions/upload-artifact@v4
+        with:
+          name: whisper-win64
+          path: dist/whisper-win64
+          if-no-files-found: error
+
+  whisper-macos-arm64:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        run: bash whisper/build-macos.sh dist/whisper-macos-arm64
+      - uses: actions/upload-artifact@v4
+        with:
+          name: whisper-macos-arm64
+          path: dist/whisper-macos-arm64
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [gate-tests, gate-win64, ffmpeg-macos-arm64, whisper-win64, whisper-macos-arm64]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+      - name: Package
+        run: |
+          set -euo pipefail
+          . ./versions.env
+          # artifacts drop the executable bit
+          chmod +x dist/ffmpeg-macos-arm64/bin/ffmpeg dist/ffmpeg-macos-arm64/bin/ffprobe \
+            dist/whisper-macos-arm64/whisper-metal/whisper-cli
+          mkdir -p release
+          out="$PWD/release"
+          (cd dist/ffmpeg-win64 && zip -qr "$out/ffmpeg-$FFMPEG_VERSION-win64.zip" bin licenses BUILD.txt)
+          (cd dist/ffmpeg-macos-arm64 && zip -qr "$out/ffmpeg-$FFMPEG_VERSION-macos-arm64.zip" bin licenses BUILD.txt)
+          (cd dist/ffmpeg-win64/source && zip -qr "$out/ffmpeg-$FFMPEG_VERSION-source.zip" .)
+          (cd dist/whisper-win64 && zip -qr "$out/whisper-$WHISPER_CPP_TAG-win64-cpu.zip" whisper-cpu whisper.cpp-LICENSE.txt BUILD.txt)
+          (cd dist/whisper-win64 && zip -qr "$out/whisper-$WHISPER_CPP_TAG-win64-vulkan.zip" whisper-vulkan whisper.cpp-LICENSE.txt BUILD.txt)
+          (cd dist/whisper-macos-arm64 && zip -qr "$out/whisper-$WHISPER_CPP_TAG-macos-arm64-metal.zip" whisper-metal whisper.cpp-LICENSE.txt BUILD.txt)
+          python3 notices/gen_notices.py --out release/THIRD_PARTY_NOTICES.txt \
+            dist/ffmpeg-win64 dist/ffmpeg-macos-arm64 dist/whisper-win64 dist/whisper-macos-arm64
+          (cd release && sha256sum -- * > SHA256SUMS.txt)
+          cat release/SHA256SUMS.txt
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" release/* \
+            --title "Sidecars $GITHUB_REF_NAME" \
+            --notes "FFmpeg (LGPL 2.1+, exact source attached) and whisper.cpp builds for Sepotong. See README for how they are built."
