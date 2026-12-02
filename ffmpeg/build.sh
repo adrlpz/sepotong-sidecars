@@ -192,9 +192,11 @@ build_meson() {
   echo "built $name"
 }
 
+# HVF (Apple's hierarchical variable fonts) links /usr/lib/libhvf.dylib, which older
+# macOS releases than the build runner's may not have; subtitles never need it.
 build_meson freetype "$work/freetype-$FREETYPE_VERSION" \
   -Dbrotli=disabled -Dbzip2=disabled -Dharfbuzz=disabled -Dpng=disabled -Dzlib=disabled \
-  -Dtests=disabled
+  -Dhvf=disabled -Dtests=disabled
 build_meson fribidi "$work/fribidi-$FRIBIDI_VERSION" \
   -Ddocs=false -Dbin=false -Dtests=false
 build_meson harfbuzz "$work/harfbuzz-$HARFBUZZ_VERSION" \
@@ -250,6 +252,11 @@ case "$target" in
     cat "$work/imports.txt"
     if grep -vE '^(@loader_path/|/System/Library/|/usr/lib/)' "$work/imports.txt"; then
       echo "unexpected dylib dependency" >&2
+      exit 1
+    fi
+    # /usr/lib libraries that are not on every supported macOS release
+    if grep -E '^/usr/lib/libhvf' "$work/imports.txt"; then
+      echo "dylib dependency missing on older macOS releases" >&2
       exit 1
     fi
     find "$bin" -type f -exec codesign --force --sign - {} \;
