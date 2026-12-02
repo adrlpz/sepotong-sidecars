@@ -20,6 +20,7 @@ concurrency:
 jobs:
   gate-tests:
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - run: python3 -m unittest discover -s ffmpeg -p "test_*.py"
@@ -28,12 +29,23 @@ jobs:
 
   ffmpeg-win64:
     runs-on: ubuntu-24.04
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
+      # apt once hung for 30+ minutes on a runner: bound every attempt and retry.
       - name: Cross toolchain
+        timeout-minutes: 20
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends mingw-w64 nasm make pkg-config
+          for i in 1 2 3; do
+            if timeout 300 sudo apt-get -o Acquire::Retries=3 update \
+              && timeout 600 sudo apt-get -o Acquire::Retries=3 -o DPkg::Lock::Timeout=300 \
+                   install -y --no-install-recommends mingw-w64 nasm make pkg-config; then
+              exit 0
+            fi
+            echo "apt attempt $i failed, retrying"
+            sleep 15
+          done
+          exit 1
       - name: Build
         run: bash ffmpeg/build.sh win64 dist/ffmpeg-win64
       - uses: actions/upload-artifact@v4
@@ -45,6 +57,7 @@ jobs:
   gate-win64:
     needs: ffmpeg-win64
     runs-on: windows-2025
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -56,6 +69,7 @@ jobs:
 
   ffmpeg-macos-arm64:
     runs-on: macos-15
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - name: Build
@@ -70,6 +84,7 @@ jobs:
 
   whisper-win64:
     runs-on: windows-2025
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       # Official LunarG installer, unattended. (Extracting the installer with 7-Zip, as some
@@ -101,6 +116,7 @@ jobs:
 
   whisper-macos-arm64:
     runs-on: macos-15
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - name: Build
@@ -115,6 +131,7 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/v')
     needs: [gate-tests, gate-win64, ffmpeg-macos-arm64, whisper-win64, whisper-macos-arm64]
     runs-on: ubuntu-24.04
+    timeout-minutes: 20
     permissions:
       contents: write
     steps:
