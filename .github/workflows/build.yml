@@ -23,6 +23,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: python3 -m unittest discover -s ffmpeg -p "test_*.py"
+      - run: python3 -m unittest discover -s notices -p "test_*.py"
       - run: for f in ffmpeg/build.sh whisper/build-macos.sh; do bash -n "$f"; done
 
   ffmpeg-win64:

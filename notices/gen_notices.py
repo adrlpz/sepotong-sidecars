@@ -47,15 +47,18 @@ MODELS = [
     ),
 ]
 
-PATTERNS = ("*LICENSE*", "*COPYING*", "*NOTICE*", "BUILD.txt")
+KEYWORDS = ("license", "copying", "notice")
 RULE = "=" * 78
 
 
+def is_notice(p: Path) -> bool:
+    """License, copying and notice files (any letter case) plus build records."""
+    name = p.name.lower()
+    return p.name == "BUILD.txt" or any(k in name for k in KEYWORDS)
+
+
 def collect(root: Path) -> list[Path]:
-    found: set[Path] = set()
-    for pattern in PATTERNS:
-        found.update(p for p in root.rglob(pattern) if p.is_file())
-    return sorted(found)
+    return sorted(p for p in root.rglob("*") if p.is_file() and is_notice(p))
 
 
 def render(dirs: list[Path]) -> str:
