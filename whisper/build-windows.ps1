@@ -24,9 +24,12 @@ git clone -q --depth 1 --branch $tag https://github.com/ggml-org/whisper.cpp $sr
 if ($LASTEXITCODE) { throw 'git clone failed' }
 
 $build = Join-Path $work 'build'
+# GGML_OPENMP=OFF: MSVC's OpenMP would need vcomp140.dll on users' PCs; ggml's own
+# thread pool is used instead.
 cmake -S $src -B $build -A x64 `
   -DBUILD_SHARED_LIBS=ON -DGGML_NATIVE=OFF -DGGML_BACKEND_DL=ON -DGGML_CPU_ALL_VARIANTS=ON `
-  -DGGML_VULKAN=ON -DWHISPER_BUILD_TESTS=OFF -DWHISPER_BUILD_SERVER=OFF -DWHISPER_SDL2=OFF
+  -DGGML_OPENMP=OFF -DGGML_VULKAN=ON `
+  -DWHISPER_BUILD_TESTS=OFF -DWHISPER_BUILD_SERVER=OFF -DWHISPER_SDL2=OFF
 if ($LASTEXITCODE) { throw 'cmake configure failed' }
 cmake --build $build --config Release -j
 if ($LASTEXITCODE) { throw 'cmake build failed' }
@@ -65,9 +68,28 @@ foreach ($dll in @('vcruntime140.dll', 'vcruntime140_1.dll', 'msvcp140.dll')) {
 }
 if (-not (Test-Path (Join-Path $vk 'ggml-vulkan.dll'))) { throw 'ggml-vulkan.dll was not built' }
 
+# Every imported DLL must be bundled or a Windows system DLL. The CI runner has the VC++
+# Redistributable installed, so `--help` alone would not catch a missing runtime DLL.
+# vulkan-1.dll is the Vulkan loader that GPU drivers install.
+$dumpbin = Get-ChildItem (Join-Path $vs 'VC\Tools\MSVC\*\bin\Hostx64\x64\dumpbin.exe') |
+  Sort-Object FullName -Descending | Select-Object -First 1
+if (-not $dumpbin) { throw 'dumpbin.exe not found' }
+foreach ($pkg in @($cpu, $vk)) {
+  foreach ($file in Get-ChildItem $pkg -File | Where-Object { $_.Extension -in '.exe', '.dll' }) {
+    $deps = & $dumpbin.FullName /nologo /dependents $file.FullName |
+      Where-Object { $_ -match '^\s+\S+\.dll\s*$' } | ForEach-Object { $_.Trim() }
+    foreach ($d in $deps) {
+      if (Test-Path (Join-Path $pkg $d)) { continue }
+      if ($d -match '^(vcruntime|msvcp|vcomp|concrt)') { throw "$($file.Name) needs $d, which is not bundled" }
+      if ($d -match '^api-ms-win-' -or $d -eq 'vulkan-1.dll') { continue }
+      if (-not (Test-Path (Join-Path $env:WINDIR "System32\$d"))) { throw "$($file.Name) needs $d (not bundled, not a system DLL)" }
+    }
+  }
+}
+
 Copy-Item (Join-Path $src 'LICENSE') (Join-Path $Out 'whisper.cpp-LICENSE.txt')
 $commit = git -C $src rev-parse HEAD
-"whisper.cpp $tag (git $commit), Windows x64 MSVC, GGML_BACKEND_DL + CPU variants + Vulkan, UTF-8 manifest, built $((Get-Date).ToUniversalTime().ToString('o'))" |
+"whisper.cpp $tag (git $commit), Windows x64 MSVC, GGML_BACKEND_DL + CPU variants + Vulkan, no OpenMP, UTF-8 manifest, app-local MSVC runtime, built $((Get-Date).ToUniversalTime().ToString('o'))" |
   Set-Content -Encoding utf8 (Join-Path $Out 'BUILD.txt')
 
 & (Join-Path $cpu 'whisper-cli.exe') --help | Out-Null
