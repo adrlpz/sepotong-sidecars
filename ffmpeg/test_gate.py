@@ -37,6 +37,13 @@ class GateTest(unittest.TestCase):
         self.assertFalse(missing["ok"])
         self.assertEqual(missing["missing_filters"], ["loudnorm"])
 
+    def test_subtitle_filters_are_required(self):
+        # Burned-in subtitles need libass: a build without it must fail the gate.
+        no_libass = [f for f in POLICY["required_filters"] if f not in ("ass", "subtitles")]
+        r = gate.evaluate(POLICY, [], CLEAN_ENCODERS, no_libass)
+        self.assertFalse(r["ok"])
+        self.assertEqual(r["missing_filters"], ["ass", "subtitles"])
+
 
 if __name__ == "__main__":
     unittest.main()

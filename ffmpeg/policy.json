@@ -6,11 +6,12 @@
   "required_encoders": ["aac", "pcm_s16le"],
   "required_h264_encoder_any": ["h264_nvenc", "h264_amf", "h264_qsv", "h264_mf", "h264_videotoolbox", "libopenh264"],
   "required_filters": [
-    "aformat", "alimiter", "aresample", "asetpts", "atrim", "blackdetect", "concat", "crop",
-    "ebur128", "format", "fps", "freezedetect", "gblur", "loudnorm", "overlay", "pad",
-    "scale", "setpts", "setsar", "split", "trim", "volume"
+    "afade", "aformat", "alimiter", "alphaextract", "anullsrc", "aresample", "asetpts", "asplit",
+    "ass", "atrim", "bbox", "blackdetect", "color", "concat", "crop", "ebur128", "format", "fps",
+    "freezedetect", "gblur", "loudnorm", "lutyuv", "overlay", "pad", "scale", "setpts", "setsar",
+    "split", "subtitles", "tile", "trim", "volume"
   ],
-  "later_filters": ["ass", "subtitles"],
+  "later_filters": [],
   "gpl_only_filters": [
     "blackframe", "boxblur", "colormatrix", "cover_rect", "cropdetect", "delogo", "eq",
     "find_rect", "fspp", "histeq", "hqdn3d", "interlace", "kerndeint", "mcdeint", "mpdecimate",

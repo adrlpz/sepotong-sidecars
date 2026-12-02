@@ -39,7 +39,7 @@ jobs:
           for i in 1 2 3; do
             if timeout 300 sudo apt-get -o Acquire::Retries=3 update \
               && timeout 600 sudo apt-get -o Acquire::Retries=3 -o DPkg::Lock::Timeout=300 \
-                   install -y --no-install-recommends mingw-w64 nasm make pkg-config; then
+                   install -y --no-install-recommends mingw-w64 nasm make pkg-config meson ninja-build; then
               exit 0
             fi
             echo "apt attempt $i failed, retrying"
@@ -72,6 +72,9 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
+      # libass and its dependencies are built with meson; FFmpeg finds them via pkg-config.
+      - name: Build tools
+        run: brew install meson ninja pkgconf
       - name: Build
         run: bash ffmpeg/build.sh macos-arm64 dist/ffmpeg-macos-arm64
       - name: License gate on macOS
@@ -165,4 +168,4 @@ jobs:
         run: |
           gh release create "$GITHUB_REF_NAME" release/* \
             --title "Sidecars $GITHUB_REF_NAME" \
-            --notes "FFmpeg (LGPL 2.1+, exact source attached) and whisper.cpp builds for Sepotong. See README for how they are built."
+            --notes "FFmpeg (LGPL 2.1+, with libass, FreeType, HarfBuzz and FriBidi; exact sources attached) and whisper.cpp builds for Sepotong. See README for how they are built."
