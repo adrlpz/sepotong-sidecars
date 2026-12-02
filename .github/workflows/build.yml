@@ -71,10 +71,24 @@ jobs:
     runs-on: windows-2025
     steps:
       - uses: actions/checkout@v4
-      - uses: humbletim/install-vulkan-sdk@v1.2
-        with:
-          version: 1.4.341.1
-          cache: true
+      # Official LunarG installer, unattended. (Extracting the installer with 7-Zip, as some
+      # actions do, misses Include/ and Lib/ for current SDK releases.)
+      - name: Vulkan SDK
+        shell: pwsh
+        env:
+          VULKAN_VERSION: 1.4.341.1
+        run: |
+          $root = "C:\VulkanSDK\$env:VULKAN_VERSION"
+          $exe = Join-Path $env:RUNNER_TEMP 'vulkansdk.exe'
+          curl.exe -fsSL --retry 3 -o $exe "https://sdk.lunarg.com/sdk/download/$env:VULKAN_VERSION/windows/vulkansdk-windows-X64-$env:VULKAN_VERSION.exe"
+          if ($LASTEXITCODE) { throw 'Vulkan SDK download failed' }
+          $p = Start-Process -FilePath $exe -Wait -PassThru -ArgumentList @('--root', $root, '--accept-licenses', '--default-answer', '--confirm-command', 'install')
+          if ($p.ExitCode) { throw "Vulkan SDK install failed ($($p.ExitCode))" }
+          foreach ($f in @('Include\vulkan\vulkan.h', 'Lib\vulkan-1.lib', 'Bin\glslc.exe')) {
+            if (-not (Test-Path (Join-Path $root $f))) { throw "Vulkan SDK incomplete: $f missing" }
+          }
+          Add-Content $env:GITHUB_ENV "VULKAN_SDK=$root"
+          Add-Content $env:GITHUB_PATH "$root\Bin"
       - name: Build
         shell: pwsh
         run: ./whisper/build-windows.ps1 -Out dist/whisper-win64
