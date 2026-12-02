@@ -35,12 +35,32 @@ sha256() {
   if command -v sha256sum >/dev/null; then sha256sum "$1"; else shasum -a 256 "$1"; fi | cut -d' ' -f1
 }
 
-# fetch <url> <sha256>: download into $work once, verify, unpack fresh.
+# fetch <sha256> <url> [<mirror url>...]: download into $work once from the first URL
+# that works, verify against the pinned SHA-256, unpack fresh. Mirrors only change
+# where the bytes come from, never what is built.
 fetch() {
-  local url="$1" want="$2" file
-  file="$(basename "$url")"
-  [ -f "$work/$file" ] || curl -fsSL --retry 3 -o "$work/$file" "$url"
-  local got
+  local want="$1" file url got
+  shift
+  file="$(basename "$1")"
+  if [ -f "$work/$file" ] && [ "$(sha256 "$work/$file")" != "$want" ]; then
+    rm -f "$work/$file"
+  fi
+  if [ ! -f "$work/$file" ]; then
+    for url in "$@"; do
+      # a stalled server (no bytes for 30 s) fails fast instead of eating the job timeout
+      if curl -fsSL --retry 2 --retry-delay 5 --connect-timeout 20 --speed-limit 1024 --speed-time 30 \
+        -o "$work/$file.part" "$url"; then
+        mv "$work/$file.part" "$work/$file"
+        break
+      fi
+      echo "download failed, trying the next mirror: $url" >&2
+      rm -f "$work/$file.part"
+    done
+  fi
+  if [ ! -f "$work/$file" ]; then
+    echo "could not download $file" >&2
+    exit 1
+  fi
   got="$(sha256 "$work/$file")"
   if [ "$got" != "$want" ]; then
     echo "checksum mismatch for $file: $got" >&2
@@ -51,11 +71,16 @@ fetch() {
 }
 
 # --- sources ------------------------------------------------------------------
-fetch "https://ffmpeg.org/releases/ffmpeg-$FFMPEG_VERSION.tar.xz" "$FFMPEG_SHA256"
-fetch "https://download.savannah.gnu.org/releases/freetype/freetype-$FREETYPE_VERSION.tar.xz" "$FREETYPE_SHA256"
-fetch "https://github.com/fribidi/fribidi/releases/download/v$FRIBIDI_VERSION/fribidi-$FRIBIDI_VERSION.tar.xz" "$FRIBIDI_SHA256"
-fetch "https://github.com/harfbuzz/harfbuzz/releases/download/$HARFBUZZ_VERSION/harfbuzz-$HARFBUZZ_VERSION.tar.xz" "$HARFBUZZ_SHA256"
-fetch "https://github.com/libass/libass/releases/download/$LIBASS_VERSION/libass-$LIBASS_VERSION.tar.xz" "$LIBASS_SHA256"
+fetch "$FFMPEG_SHA256" "https://ffmpeg.org/releases/ffmpeg-$FFMPEG_VERSION.tar.xz"
+# FreeType's official downloads (SourceForge, Savannah) plus a Savannah mirror: Savannah
+# answered 502/504 and stalled for 20+ minutes on 2026-12-02, failing both CI builds.
+fetch "$FREETYPE_SHA256" \
+  "https://downloads.sourceforge.net/project/freetype/freetype2/$FREETYPE_VERSION/freetype-$FREETYPE_VERSION.tar.xz" \
+  "https://download.savannah.gnu.org/releases/freetype/freetype-$FREETYPE_VERSION.tar.xz" \
+  "https://mirror.csclub.uwaterloo.ca/nongnu/freetype/freetype-$FREETYPE_VERSION.tar.xz"
+fetch "$FRIBIDI_SHA256" "https://github.com/fribidi/fribidi/releases/download/v$FRIBIDI_VERSION/fribidi-$FRIBIDI_VERSION.tar.xz"
+fetch "$HARFBUZZ_SHA256" "https://github.com/harfbuzz/harfbuzz/releases/download/$HARFBUZZ_VERSION/harfbuzz-$HARFBUZZ_VERSION.tar.xz"
+fetch "$LIBASS_SHA256" "https://github.com/libass/libass/releases/download/$LIBASS_VERSION/libass-$LIBASS_VERSION.tar.xz"
 src="$work/ffmpeg-$FFMPEG_VERSION"
 dep_tarballs=(
   "freetype-$FREETYPE_VERSION.tar.xz"
