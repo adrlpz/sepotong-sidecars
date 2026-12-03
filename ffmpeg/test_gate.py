@@ -44,6 +44,21 @@ class GateTest(unittest.TestCase):
         self.assertFalse(r["ok"])
         self.assertEqual(r["missing_filters"], ["ass", "subtitles"])
 
+    def test_hdr_tone_mapping_filters_are_required(self):
+        # HDR to SDR needs zimg (zscale) plus tonemap: a build without zimg must fail.
+        no_zimg = [f for f in POLICY["required_filters"] if f != "zscale"]
+        r = gate.evaluate(POLICY, [], CLEAN_ENCODERS, no_zimg)
+        self.assertFalse(r["ok"])
+        self.assertEqual(r["missing_filters"], ["zscale"])
+
+    def test_required_encoders_per_target(self):
+        # The win64 build must keep Quick Sync (libvpl) next to NVENC, AMF and MF.
+        ok = gate.evaluate(POLICY, [], CLEAN_ENCODERS + ["h264_qsv"], POLICY["required_filters"], ["h264_qsv", "h264_mf"])
+        self.assertTrue(ok["ok"], ok)
+        r = gate.evaluate(POLICY, [], CLEAN_ENCODERS, POLICY["required_filters"], ["h264_qsv", "h264_mf"])
+        self.assertFalse(r["ok"])
+        self.assertEqual(r["missing_encoders"], ["h264_qsv"])
+
 
 if __name__ == "__main__":
     unittest.main()

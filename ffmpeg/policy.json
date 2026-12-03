@@ -8,8 +8,8 @@
   "required_filters": [
     "afade", "aformat", "alimiter", "alphaextract", "anullsrc", "aresample", "asetpts", "asplit",
     "ass", "atrim", "bbox", "blackdetect", "color", "concat", "crop", "ebur128", "format", "fps",
-    "freezedetect", "gblur", "loudnorm", "lutyuv", "overlay", "pad", "scale", "setpts", "setsar",
-    "split", "subtitles", "tile", "trim", "volume"
+    "freezedetect", "gblur", "haldclutsrc", "loudnorm", "lut3d", "lutyuv", "overlay", "pad", "scale",
+    "setparams", "setpts", "setsar", "split", "subtitles", "tile", "tonemap", "trim", "volume", "zscale"
   ],
   "later_filters": [],
   "gpl_only_filters": [

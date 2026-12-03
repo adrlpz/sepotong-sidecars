@@ -5,11 +5,16 @@
 #   ffmpeg/build.sh win64       <out_dir>   # on Ubuntu (mingw-w64 cross build)
 #   ffmpeg/build.sh macos-arm64 <out_dir>   # on macOS arm64
 #
-# Needs: curl, make, pkg-config, meson (>= 0.64), ninja; nasm and mingw-w64 for win64.
+# Needs: curl, make, pkg-config, meson (>= 0.64), ninja, autoconf, automake, libtool;
+# nasm, cmake and mingw-w64 for win64.
 #
 # Subtitles: libass with FreeType, HarfBuzz and FriBidi, built as static libraries and
 # linked into libavfilter. Fonts come from the OS (DirectWrite on Windows, CoreText on
 # macOS) plus the app's own font folder; no fontconfig.
+# HDR to SDR: zimg (zscale filter), static, in libavfilter.
+# Intel Quick Sync (win64): the libvpl dispatcher, static; it loads the runtime that comes
+# with the Intel graphics driver, so machines without one fall back to other encoders.
+# C++ runtimes are linked statically (libstdc++) or are the OS's own (libc++ on macOS).
 #
 # Output: <out_dir>/bin (ffmpeg, ffprobe + libraries), <out_dir>/source (exact source
 # tarballs of FFmpeg and every library linked into it, changes.diff, BUILD.txt) and
@@ -35,13 +40,19 @@ sha256() {
   if command -v sha256sum >/dev/null; then sha256sum "$1"; else shasum -a 256 "$1"; fi | cut -d' ' -f1
 }
 
-# fetch <sha256> <url> [<mirror url>...]: download into $work once from the first URL
-# that works, verify against the pinned SHA-256, unpack fresh. Mirrors only change
-# where the bytes come from, never what is built.
+# fetch [-o <file>] <sha256> <url> [<mirror url>...]: download into $work once (as <file>,
+# default the URL's file name) from the first URL that works, verify against the pinned
+# SHA-256, unpack fresh into $work/<file without .tar.*>. Mirrors only change where the
+# bytes come from, never what is built.
 fetch() {
-  local want="$1" file url got
+  local file="" want url got dir
+  if [ "$1" = -o ]; then
+    file="$2"
+    shift 2
+  fi
+  want="$1"
   shift
-  file="$(basename "$1")"
+  [ -n "$file" ] || file="$(basename "$1")"
   if [ -f "$work/$file" ] && [ "$(sha256 "$work/$file")" != "$want" ]; then
     rm -f "$work/$file"
   fi
@@ -66,8 +77,12 @@ fetch() {
     echo "checksum mismatch for $file: $got" >&2
     exit 1
   fi
-  rm -rf "$work/${file%.tar.xz}"
-  tar -xJf "$work/$file" -C "$work"
+  # GitHub tag archives name their top folder after the tag (zimg-release-3.0.6), so
+  # every tarball is unpacked under a folder named after the file instead.
+  dir="$work/${file%.tar.*}"
+  rm -rf "$dir"
+  mkdir -p "$dir"
+  tar -xf "$work/$file" -C "$dir" --strip-components=1
 }
 
 # --- sources ------------------------------------------------------------------
@@ -81,13 +96,21 @@ fetch "$FREETYPE_SHA256" \
 fetch "$FRIBIDI_SHA256" "https://github.com/fribidi/fribidi/releases/download/v$FRIBIDI_VERSION/fribidi-$FRIBIDI_VERSION.tar.xz"
 fetch "$HARFBUZZ_SHA256" "https://github.com/harfbuzz/harfbuzz/releases/download/$HARFBUZZ_VERSION/harfbuzz-$HARFBUZZ_VERSION.tar.xz"
 fetch "$LIBASS_SHA256" "https://github.com/libass/libass/releases/download/$LIBASS_VERSION/libass-$LIBASS_VERSION.tar.xz"
+fetch -o "zimg-$ZIMG_VERSION.tar.gz" "$ZIMG_SHA256" \
+  "https://github.com/sekrit-twc/zimg/archive/refs/tags/release-$ZIMG_VERSION.tar.gz"
 src="$work/ffmpeg-$FFMPEG_VERSION"
 dep_tarballs=(
   "freetype-$FREETYPE_VERSION.tar.xz"
   "fribidi-$FRIBIDI_VERSION.tar.xz"
   "harfbuzz-$HARFBUZZ_VERSION.tar.xz"
   "libass-$LIBASS_VERSION.tar.xz"
+  "zimg-$ZIMG_VERSION.tar.gz"
 )
+if [ "$target" = win64 ]; then
+  fetch -o "libvpl-$LIBVPL_VERSION.tar.gz" "$LIBVPL_SHA256" \
+    "https://github.com/intel/libvpl/archive/refs/tags/v$LIBVPL_VERSION.tar.gz"
+  dep_tarballs+=("libvpl-$LIBVPL_VERSION.tar.gz")
+fi
 
 # Only our own static libraries may satisfy pkg-config lookups (never the host's or
 # Homebrew's).
@@ -102,6 +125,7 @@ flags=(
   --disable-network
   --pkg-config=pkg-config --pkg-config-flags=--static
   --enable-libass --enable-libfreetype --enable-libharfbuzz --enable-libfribidi
+  --enable-libzimg
 )
 meson_common=(
   --prefix="$prefix" --libdir=lib
@@ -143,7 +167,18 @@ cpu = 'x86_64'
 endian = 'little'
 EOF
     meson_common+=(--cross-file="$work/cross-win64.ini")
+    cat >"$work/cross-win64.cmake" <<EOF
+set(CMAKE_SYSTEM_NAME Windows)
+set(CMAKE_SYSTEM_PROCESSOR AMD64)
+set(CMAKE_C_COMPILER $cc)
+set(CMAKE_CXX_COMPILER $cxx)
+set(CMAKE_RC_COMPILER x86_64-w64-mingw32-windres)
+EOF
     libass_fonts=(-Ddirectwrite=enabled -Dcoretext=disabled)
+    # The mingw toolchain also has libstdc++ as a DLL: name the static archive so the C++
+    # runtime ends up inside the FFmpeg DLLs, not in a libstdc++-6.dll next to them.
+    static_cxx="-l:libstdc++.a"
+    zimg_conf=(--host=x86_64-w64-mingw32 CC="$cc" CXX="$cxx" STL_LIBS="$static_cxx")
     flags+=(
       --target-os=mingw32 --arch=x86_64 --cross-prefix=x86_64-w64-mingw32- --cc="$cc" --cxx="$cxx"
       --extra-cflags="-I$prefix/include"
@@ -154,6 +189,7 @@ EOF
       --enable-d3d11va --enable-dxva2 --enable-mediafoundation
       --enable-ffnvcodec --enable-nvenc --enable-nvdec --enable-cuvid
       --enable-amf
+      --enable-libvpl
     )
     ;;
   macos-arm64)
@@ -162,6 +198,12 @@ EOF
       -Dc_args="$min" -Dcpp_args="$min" -Dc_link_args="$min" -Dcpp_link_args="$min"
     )
     libass_fonts=(-Dcoretext=enabled -Ddirectwrite=disabled)
+    # libc++ is part of macOS (/usr/lib/libc++.1.dylib).
+    zimg_conf=(CC=clang CXX=clang++ CFLAGS="$min" CXXFLAGS="$min" LDFLAGS="$min" STL_LIBS=-lc++)
+    # Homebrew installs GNU libtoolize as glibtoolize.
+    if ! command -v libtoolize >/dev/null && command -v glibtoolize >/dev/null; then
+      export LIBTOOLIZE=glibtoolize
+    fi
     flags+=(
       --arch=arm64 --cc=clang --cxx=clang++
       --enable-videotoolbox --enable-audiotoolbox
@@ -208,6 +250,35 @@ build_meson libass "$work/libass-$LIBASS_VERSION" \
   "${libass_fonts[@]}" -Dfontconfig=disabled -Dlibunibreak=disabled \
   -Dtest=disabled -Dcompare=disabled -Dprofile=disabled -Dfuzz=disabled -Dcheckasm=disabled
 
+# --- zimg (static; the tag archive has no configure script yet) -----------------
+zdir="$work/zimg-$ZIMG_VERSION"
+if ! (cd "$zdir" && ./autogen.sh && ./configure --prefix="$prefix" --libdir="$prefix/lib" \
+  --enable-static --disable-shared "${zimg_conf[@]}") >"$work/configure-zimg.log" 2>&1; then
+  tail -60 "$work/configure-zimg.log" >&2
+  exit 1
+fi
+if ! (make -C "$zdir" -j"$jobs" && make -C "$zdir" install) >"$work/make-zimg.log" 2>&1; then
+  tail -60 "$work/make-zimg.log" >&2
+  exit 1
+fi
+echo "built zimg"
+
+# --- libvpl dispatcher (static, win64) --------------------------------------------
+if [ "$target" = win64 ]; then
+  rm -rf "$work/build-libvpl"
+  if ! { cmake -S "$work/libvpl-$LIBVPL_VERSION" -B "$work/build-libvpl" -G Ninja \
+    -DCMAKE_TOOLCHAIN_FILE="$work/cross-win64.cmake" -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_INSTALL_PREFIX="$prefix" -DCMAKE_INSTALL_LIBDIR=lib \
+    -DBUILD_SHARED_LIBS=OFF -DBUILD_TESTS=OFF -DBUILD_EXAMPLES=OFF -DINSTALL_EXAMPLES=OFF &&
+    ninja -C "$work/build-libvpl" install; } >"$work/build-libvpl.log" 2>&1; then
+    tail -60 "$work/build-libvpl.log" >&2
+    exit 1
+  fi
+  # vpl.pc names no C++ runtime, which a C program linking the static dispatcher needs.
+  sed -i -e "s|^Libs: .*|& $static_cxx|" "$prefix/lib/pkgconfig/vpl.pc"
+  echo "built libvpl"
+fi
+
 # --- build FFmpeg ---------------------------------------------------------------
 cd "$src"
 if ! ./configure "${flags[@]}" >"$work/configure.log" 2>&1; then
@@ -235,7 +306,7 @@ case "$target" in
       x86_64-w64-mingw32-objdump -p "$f" | awk '/DLL Name:/ {print $3}'
     done | sort -u >"$work/imports.txt"
     cat "$work/imports.txt"
-    if grep -iE '^(libgcc|libwinpthread|libstdc|zlib|libiconv|libass|libfreetype|libharfbuzz|libfribidi)' "$work/imports.txt"; then
+    if grep -iE '^(libgcc|libwinpthread|libstdc|zlib|libiconv|libass|libfreetype|libharfbuzz|libfribidi|libzimg|libvpl|libmfx)' "$work/imports.txt"; then
       echo "unexpected runtime DLL dependency" >&2
       exit 1
     fi
@@ -279,9 +350,13 @@ cp "$work/freetype-$FREETYPE_VERSION/docs/FTL.TXT" "$lic/FreeType-FTL-LICENSE.tx
 ft_year="$(grep -m1 -oE 'Copyright \(C\) [0-9]{4}-[0-9]{4}' "$work/freetype-$FREETYPE_VERSION/include/freetype/freetype.h" | grep -oE '[0-9]{4}$')"
 echo "Portions of this software are copyright (c) ${ft_year:?} The FreeType Project (www.freetype.org). All rights reserved." \
   >"$lic/FreeType-NOTICE.txt"
+cp "$work/zimg-$ZIMG_VERSION/COPYING" "$lic/zimg-COPYING.txt"
 if [ "$target" = win64 ]; then
   sed -n '1,30p' "$work/nv-codec-headers/include/ffnvcodec/nvEncodeAPI.h" >"$lic/nv-codec-headers-notice.txt"
   cp "$work/AMF/LICENSE.txt" "$lic/AMF-LICENSE.txt"
+  # Only the dispatcher (libvpl/, api/) is built; third-party-programs.txt covers the
+  # tests and examples, which are not.
+  cp "$work/libvpl-$LIBVPL_VERSION/LICENSE" "$lic/libvpl-LICENSE.txt"
 fi
 
 # Exact corresponding source, published next to the binaries (LGPL section 4): FFmpeg
@@ -300,8 +375,12 @@ for t in "${dep_tarballs[@]}"; do cp "$work/$t" "$srcout/"; done
   echo "  fribidi $FRIBIDI_VERSION (LGPL 2.1+) sha256 $FRIBIDI_SHA256"
   echo "  harfbuzz $HARFBUZZ_VERSION (MIT) sha256 $HARFBUZZ_SHA256"
   echo "  libass $LIBASS_VERSION (ISC) sha256 $LIBASS_SHA256"
+  echo "  zimg $ZIMG_VERSION (WTFPL) sha256 $ZIMG_SHA256 (github tag release-$ZIMG_VERSION, autoreconf)"
   echo "  meson options: ${meson_common[*]//$prefix/<prefix>} (per library: see ffmpeg/build.sh)"
   if [ "$target" = win64 ]; then
+    echo "linked statically into libavutil, libavcodec, libavfilter:"
+    echo "  libvpl $LIBVPL_VERSION (MIT) sha256 $LIBVPL_SHA256 (github tag v$LIBVPL_VERSION, dispatcher only)"
+    echo "  libstdc++ from the mingw-w64 GCC (GCC Runtime Library Exception)"
     echo "headers: nv-codec-headers $NV_CODEC_HEADERS_TAG, AMF $AMF_TAG"
   fi
   echo "built: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
